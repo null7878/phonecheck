@@ -1,0 +1,424 @@
+name: 打包 APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: 还原工程文件
+        run: |
+          mkdir -p app/src/main/java/com/example/phonecheck
+          cat > 'settings.gradle.kts' <<'EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "PhoneCheck"
+          include(":app")
+          EOF
+          cat > 'build.gradle.kts' <<'EOF'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+          }
+          EOF
+          cat > 'app/build.gradle.kts' <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          
+          android {
+              namespace = "com.example.phonecheck"
+              compileSdk = 35
+          
+              defaultConfig {
+                  applicationId = "com.example.phonecheck"
+                  minSdk = 26
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          
+          dependencies {
+              implementation("androidx.work:work-runtime-ktx:2.10.0")
+          }
+          EOF
+          cat > 'app/src/main/AndroidManifest.xml' <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <application
+                  android:allowBackup="true"
+                  android:label="异常巡检"
+                  android:theme="@android:style/Theme.Material.Light">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          cat > 'app/src/main/java/com/example/phonecheck/CheckEngine.kt' <<'EOF'
+          package com.example.phonecheck
+          
+          import android.app.ActivityManager
+          import android.content.Context
+          import android.content.Intent
+          import android.content.IntentFilter
+          import android.net.ConnectivityManager
+          import android.net.NetworkCapabilities
+          import android.os.BatteryManager
+          import android.os.StatFs
+          import android.os.SystemClock
+          import java.io.File
+          import java.text.SimpleDateFormat
+          import java.util.Date
+          import java.util.Locale
+          
+          const val OK = "OK"
+          const val WARN = "WARN"
+          const val CRIT = "CRIT"
+          const val INFO = "INFO"
+          
+          object T {
+              const val BATTERY_WARN = 15
+              const val BATTERY_CRIT = 5
+              const val TEMP_WARN = 45.0
+              const val TEMP_CRIT = 50.0
+              const val MEM_MB = 300L
+              const val MEM_RATIO = 0.10
+              const val STORAGE_MB = 1024L
+              const val STORAGE_RATIO = 0.10
+              const val LOAD_RATIO = 2.0
+              const val UPTIME_DAYS = 30.0
+          }
+          
+          data class Finding(val level: String, val item: String, val detail: String)
+          
+          private typealias Add = (String, String, String) -> Unit
+          
+          data class Report(val time: String, val findings: List<Finding>) {
+              val ok get() = findings.count { it.level == OK }
+              val warn get() = findings.count { it.level == WARN }
+              val crit get() = findings.count { it.level == CRIT }
+          }
+          
+          object CheckEngine {
+              fun run(ctx: Context): Report {
+                  val f = mutableListOf<Finding>()
+                  fun add(lv: String, item: String, detail: String) = f.add(Finding(lv, item, detail))
+                  val safe: (String, () -> Unit) -> Unit = { name, block ->
+                      try { block() } catch (e: Exception) { add(WARN, "巡检项 $name", "检查出错: ${e.message}") }
+                  }
+                  safe("battery") { battery(ctx, ::add) }
+                  safe("memory") { memory(ctx, ::add) }
+                  safe("storage") { storage(ctx, ::add) }
+                  safe("cpu") { cpu(::add) }
+                  safe("network") { network(ctx, ::add) }
+                  safe("uptime") { uptime(::add) }
+                  safe("crash") { crash(ctx, ::add) }
+                  val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+                  return Report(time, f)
+              }
+          
+              private fun battery(ctx: Context, add: Add) {
+                  val i = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                  if (i == null) { add(WARN, "电池信息", "读不到电池广播"); return }
+                  val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                  val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+                  val pct = if (scale > 0 && level >= 0) level * 100 / scale else -1
+                  val t10 = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+                  val temp = if (t10 != Int.MIN_VALUE) t10 / 10.0 else null
+                  val status = i.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
+                  val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                                 status == BatteryManager.BATTERY_STATUS_FULL
+                  val health = i.getIntExtra(BatteryManager.EXTRA_HEALTH, BatteryManager.BATTERY_HEALTH_UNKNOWN)
+                  val mv = i.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1)
+                  if (pct < 0) { add(WARN, "电池信息", "输出解析失败"); return }
+                  when {
+                      pct <= T.BATTERY_CRIT -> add(CRIT, "电池电量", "$pct%${if (charging) "，充电中" else ""}（严重低电）")
+                      pct < T.BATTERY_WARN && !charging -> add(WARN, "电池电量", "$pct% 且未充电（阈值 ${T.BATTERY_WARN}%）")
+                      else -> add(OK, "电池电量", "$pct%（${if (charging) "充电中/已充满" else "放电中"}）")
+                  }
+                  if (temp != null) {
+                      when {
+                          temp >= T.TEMP_CRIT -> add(CRIT, "电池温度", "%.1f C（阈值 %.1f C）".format(temp, T.TEMP_CRIT))
+                          temp >= T.TEMP_WARN -> add(WARN, "电池温度", "%.1f C（阈值 %.1f C）".format(temp, T.TEMP_WARN))
+                          else -> add(OK, "电池温度", "%.1f C".format(temp))
+                      }
+                  }
+                  val hm = mapOf(
+                      BatteryManager.BATTERY_HEALTH_GOOD to Pair(OK, "良好"),
+                      BatteryManager.BATTERY_HEALTH_OVERHEAT to Pair(CRIT, "过热"),
+                      BatteryManager.BATTERY_HEALTH_DEAD to Pair(CRIT, "损坏"),
+                      BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE to Pair(CRIT, "过压"),
+                      BatteryManager.BATTERY_HEALTH_UNSPECIFIED_FAILURE to Pair(WARN, "未知故障"),
+                      BatteryManager.BATTERY_HEALTH_COLD to Pair(WARN, "过冷")
+                  )
+                  val (lv, desc) = hm[health] ?: Pair(WARN, "状态未知($health)")
+                  add(lv, "电池健康", desc)
+                  if (mv > 0) add(OK, "电池电压", "%.2fV".format(mv / 1000.0))
+              }
+          
+              private fun memory(ctx: Context, add: Add) {
+                  val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                  val mi = ActivityManager.MemoryInfo()
+                  am.getMemoryInfo(mi)
+                  val total = mi.totalMem / 1024 / 1024
+                  val avail = mi.availMem / 1024 / 1024
+                  val ratio = if (mi.totalMem > 0) mi.availMem.toDouble() / mi.totalMem else 0.0
+                  if (avail < T.MEM_MB || ratio < T.MEM_RATIO)
+                      add(WARN, "内存", "可用 ${avail}MB / 共 ${total}MB（%.1f%%，阈值 ${T.MEM_MB}MB）".format(ratio * 100))
+                  else
+                      add(OK, "内存", "可用 ${avail}MB / 共 ${total}MB（%.1f%%）".format(ratio * 100))
+              }
+          
+              private fun storage(ctx: Context, add: Add) {
+                  val sf = StatFs(ctx.filesDir.absolutePath)
+                  val avail = sf.availableBytes / 1024 / 1024
+                  val used = if (sf.totalBytes > 0) (100 * (sf.totalBytes - sf.availableBytes) / sf.totalBytes).toInt() else -1
+                  val freeRatio = if (sf.totalBytes > 0) sf.availableBytes.toDouble() / sf.totalBytes else 0.0
+                  if (used < 0) { add(WARN, "存储空间", "无法读取分区使用情况"); return }
+                  if (avail < T.STORAGE_MB || freeRatio < T.STORAGE_RATIO)
+                      add(WARN, "存储空间", "已用 $used%，剩余 ${avail}MB（阈值 ${T.STORAGE_MB}MB）")
+                  else
+                      add(OK, "存储空间", "已用 $used%，剩余 ${avail}MB")
+              }
+          
+              private fun cpu(add: Add) {
+                  val text = File("/proc/loadavg").readText().trim()
+                  val load15 = text.split(Regex("\\s+")).getOrNull(2)?.toDoubleOrNull()
+                  val cores = Runtime.getRuntime().availableProcessors()
+                  if (load15 == null) { add(WARN, "CPU 负载", "无法读取 /proc/loadavg"); return }
+                  val ratio = load15 / maxOf(cores, 1)
+                  if (ratio > T.LOAD_RATIO)
+                      add(WARN, "CPU 负载", "15分钟均值 %.2f / %d核 = %.2f（阈值 %.1f）".format(load15, cores, ratio, T.LOAD_RATIO))
+                  else
+                      add(OK, "CPU 负载", "15分钟均值 %.2f / %d核".format(load15, cores))
+              }
+          
+              private fun network(ctx: Context, add: Add) {
+                  val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                  val net = cm.activeNetwork
+                  val caps = if (net != null) cm.getNetworkCapabilities(net) else null
+                  val internet = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+                  val validated = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+                  when {
+                      caps == null -> add(WARN, "网络连通", "无活动网络")
+                      !internet -> add(WARN, "网络连通", "当前网络不具备 INTERNET 能力")
+                      !validated -> add(WARN, "网络连通", "网络已连接但未通过连通性验证")
+                      else -> add(OK, "网络连通", "已连接且验证通过")
+                  }
+              }
+          
+              private fun uptime(add: Add) {
+                  val days = SystemClock.elapsedRealtime() / 86400000.0
+                  if (days >= T.UPTIME_DAYS)
+                      add(WARN, "连续运行", "已运行 %.1f 天未重启（建议重启释放资源）".format(days))
+                  else
+                      add(OK, "连续运行", "已运行 %.1f 天".format(days))
+              }
+          
+              private fun crash(ctx: Context, add: Add) {
+                  val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                  val errs = try { am.getProcessesInErrorState() } catch (e: Exception) { null }
+                  val bad = errs?.filter {
+                      it.condition == ActivityManager.ProcessErrorStateInfo.CRASHED ||
+                      it.condition == ActivityManager.ProcessErrorStateInfo.NOT_RESPONDING
+                  }.orEmpty()
+                  if (bad.isNotEmpty())
+                      add(WARN, "崩溃/ANR", "检测到 ${bad.size} 个异常进程：${bad.joinToString { it.processName }}")
+                  else
+                      add(INFO, "崩溃/ANR 日志", "仅能查本应用可见错误状态；全局 logcat 受系统权限限制不可读")
+              }
+          }
+          
+          object Render {
+              private val names = mapOf(OK to "正常", WARN to "警告", CRIT to "严重", INFO to "说明")
+              fun text(r: Report): String = buildString {
+                  appendLine("========== 手机异常自动巡检 ==========")
+                  appendLine("时间: ${r.time}")
+                  appendLine("--------------------------------")
+                  r.findings.forEach { appendLine("[${names[it.level]}] ${it.item}: ${it.detail}") }
+                  appendLine("--------------------------------")
+                  appendLine("汇总: 正常 ${r.ok} / 警告 ${r.warn} / 严重 ${r.crit}")
+                  appendLine("结论: " + when {
+                      r.crit > 0 -> "发现 ${r.crit} 项严重异常，建议立即处理"
+                      r.warn > 0 -> "发现 ${r.warn} 项警告，建议关注"
+                      else -> "未发现异常"
+                  })
+                  append("================================")
+              }
+          }
+          EOF
+          cat > 'app/src/main/java/com/example/phonecheck/Support.kt' <<'EOF'
+          package com.example.phonecheck
+          
+          import android.Manifest
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.content.Context
+          import android.content.pm.PackageManager
+          import android.os.Build
+          import androidx.work.ExistingPeriodicWorkPolicy
+          import androidx.work.OneTimeWorkRequestBuilder
+          import androidx.work.PeriodicWorkRequestBuilder
+          import androidx.work.WorkManager
+          import java.util.concurrent.TimeUnit
+          
+          object ReportStore {
+              private const val PREF = "phonecheck"
+              private const val KEY = "last_report"
+              fun save(ctx: Context, r: Report) {
+                  ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                      .edit().putString(KEY, Render.text(r)).apply()
+              }
+              fun load(ctx: Context): String =
+                  ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                      .getString(KEY, "尚未进行检查，点「立即检查一次」") ?: "尚未进行检查"
+          }
+          
+          object Notifier {
+              private const val CHANNEL = "anomaly"
+              private const val ID = 1001
+              fun maybeNotify(ctx: Context, r: Report) {
+                  if (r.warn == 0 && r.crit == 0) return
+                  if (Build.VERSION.SDK_INT >= 33 &&
+                      ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+                  val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      nm.createNotificationChannel(
+                          NotificationChannel(CHANNEL, "异常告警", NotificationManager.IMPORTANCE_HIGH)
+                      )
+                  }
+                  val bad = r.findings.filter { it.level == WARN || it.level == CRIT }
+                      .joinToString("；") { "${it.item} ${it.detail}" }
+                  val n = Notification.Builder(ctx, CHANNEL)
+                      .setSmallIcon(android.R.drawable.stat_sys_warning)
+                      .setContentTitle("手机异常巡检：警告${r.warn} / 严重${r.crit}")
+                      .setContentText(bad.take(180))
+                      .setStyle(Notification.BigTextStyle().bigText(bad))
+                      .setAutoCancel(true)
+                      .build()
+                  nm.notify(ID, n)
+              }
+          }
+          
+          object Scheduler {
+              private const val UNIQUE = "phone_anomaly_check"
+              fun enable(ctx: Context, minutes: Long = 15) {
+                  val req = PeriodicWorkRequestBuilder<AnomalyWorker>(
+                      maxOf(15L, minutes), TimeUnit.MINUTES
+                  ).build()
+                  WorkManager.getInstance(ctx)
+                      .enqueueUniquePeriodicWork(UNIQUE, ExistingPeriodicWorkPolicy.KEEP, req)
+              }
+              fun disable(ctx: Context) = WorkManager.getInstance(ctx).cancelUniqueWork(UNIQUE)
+              fun checkNow(ctx: Context) =
+                  WorkManager.getInstance(ctx).enqueue(OneTimeWorkRequestBuilder<AnomalyWorker>().build())
+          }
+          
+          class AnomalyWorker(ctx: Context, params: androidx.work.WorkerParameters)
+              : androidx.work.Worker(ctx, params) {
+              override fun doWork(): androidx.work.ListenableWorker.Result {
+                  val r = CheckEngine.run(applicationContext)
+                  ReportStore.save(applicationContext, r)
+                  Notifier.maybeNotify(applicationContext, r)
+                  return androidx.work.ListenableWorker.Result.success()
+              }
+          }
+          EOF
+          cat > 'app/src/main/java/com/example/phonecheck/MainActivity.kt' <<'EOF'
+          package com.example.phonecheck
+          
+          import android.Manifest
+          import android.app.Activity
+          import android.os.Build
+          import android.os.Bundle
+          import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+          import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.TextView
+          import android.widget.Toast
+          
+          class MainActivity : Activity() {
+              private lateinit var result: TextView
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  if (Build.VERSION.SDK_INT >= 33) {
+                      requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+                  }
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(36, 48, 36, 36)
+                  }
+                  fun btn(label: String, action: () -> Unit) = Button(this).apply {
+                      text = label
+                      setOnClickListener { action() }
+                      root.addView(this, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                  }
+                  btn("立即检查一次") {
+                      Scheduler.checkNow(this)
+                      Toast.makeText(this, "已排队，稍后点「刷新结果」", Toast.LENGTH_SHORT).show()
+                  }
+                  btn("开启自动巡检（每 15 分钟）") {
+                      Scheduler.enable(this)
+                      Toast.makeText(this, "已开启，重启手机后也会自动恢复", Toast.LENGTH_SHORT).show()
+                  }
+                  btn("关闭自动巡检") {
+                      Scheduler.disable(this)
+                      Toast.makeText(this, "已关闭", Toast.LENGTH_SHORT).show()
+                  }
+                  btn("刷新结果") { result.text = ReportStore.load(this) }
+                  result = TextView(this).apply { textSize = 13f; setTextIsSelectable(true) }
+                  val scroll = ScrollView(this).apply { addView(result) }
+                  root.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+                  setContentView(root)
+                  result.text = ReportStore.load(this)
+              }
+              override fun onResume() {
+                  super.onResume()
+                  if (::result.isInitialized) result.text = ReportStore.load(this)
+              }
+          }
+          EOF
+      - name: 生成 gradle wrapper
+        run: |
+          if ! command -v gradle >/dev/null 2>&1; then
+            curl -sSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.9-bin.zip
+            unzip -q /tmp/gradle.zip -d /opt
+            export PATH=/opt/gradle-8.9/bin:$PATH
+          fi
+          gradle wrapper --gradle-version 8.9 --distribution-type bin
+      - name: 准备 Android SDK
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;35.0.0" >/dev/null 2>&1 || true
+      - name: 编译
+        run: ./gradlew assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 巡检APK
+          path: app/build/outputs/apk/debug/app-debug.apk
