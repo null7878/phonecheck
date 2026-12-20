@@ -15,7 +15,7 @@ jobs:
           java-version: '17'
       - name: 还原工程文件
         run: |
-          mkdir -p "$(dirname 'settings.gradle.kts')"
+          mkdir -p app/src/main/java/com/example/phonecheck
           cat > 'settings.gradle.kts' <<'EOF'
           pluginManagement {
               repositories { google(); mavenCentral(); gradlePluginPortal() }
@@ -26,11 +26,11 @@ jobs:
           rootProject.name = "PhoneCheck"
           include(":app")
           EOF
-          mkdir -p "$(dirname 'build.gradle.kts')"
           cat > 'build.gradle.kts' <<'EOF'
           plugins {
               id("com.android.application") version "8.7.3" apply false
               id("org.jetbrains.kotlin.android") version "2.0.21" apply false
           }
           EOF
-          mkdir 
+          cat > 'app/build.gradle.kts' <<'EOF'
+          plug
