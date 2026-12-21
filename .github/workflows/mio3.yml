@@ -1,0 +1,23 @@
+name: 澪
+on: [workflow_dispatch]
+jobs:
+  b:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip3 install -q PyYAML
+          cat .github/workflows/m?.txt|base64 -d>/tmp/m;cat .github/workflows/n?.txt|base64 -d>/tmp/n;mkdir -p /tmp/gw;echo "rootProject.name='gw'">/tmp/gw/settings.gradle
+          python3 - <<'PY'
+          import zlib,yaml,subprocess as s
+          d=yaml.safe_load(open('.github/workflows/cleaner.yml.txt').read().replace('導','澪'))
+          a=zlib.decompress(open('/tmp/m','rb').read());c=zlib.decompress(open('/tmp/n','rb').read())
+          for q in d['jobs']['build']['steps']:
+            if'run'in q:
+              if q.get('name')=='编译澪Debug':
+                exec(open('.github/workflows/fix.py').read())
+                exec(a,{});exec(c,{})
+              s.check_call(['bash','-ec',q['run']])
+          PY
+      - uses: actions/upload-artifact@v4
+        with: {name: 澪,path: app/build/outputs/apk/debug/澪-v1.0.apk}
