@@ -1,0 +1,13 @@
+name: 算
+on: [workflow_dispatch]
+jobs:
+  b:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip3 install -q PyYAML
+          export JAVA_HOME=$JAVA_HOME_17_X64
+          mkdir -p /tmp/gw;echo 1>/tmp/gw/settings.gradle
+          python3 .github/workflows/drv.py
+      - {uses: actions/upload-artifact@v4,with: {name: 全功能计算器,path: app/build/outputs/apk/debug/算-v1.0.apk}}
