@@ -10,8 +10,9 @@ def relabel():
         t=t.replace('android:label="算"','android:label="全功能计算器"')
         t=t.replace('<string name="app_name">算</string>','<string name="app_name">全功能计算器</string>')
         open(x,'w').write(t)
-d=yaml.safe_load(open('.github/workflows/cleaner.yml.txt').read().replace('導','算'))
-for q in d['jobs']['build']['steps']:
-    if'run'in q:
-        if q.get('name')=='编译算Debug':exec(p,{});exec(f,{});relabel()
-        s.check_call(['bash','-ec',q['run']])
+def fixjava():
+    for x in glob.glob('app/src/main/java/com/mio/calc/*.java'):
+        t=open(x).read()
+        if 'GradientDrawable' in t and 'import android.graphics.drawable.GradientDrawable;' not in t:
+            t=t.replace('import ','import android.graphics.drawable.GradientDrawable;\nimport ',1)
+        t=t.replace('Media.EXTERNAL_URI','Media.EXTERNAL_CONTE
