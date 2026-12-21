@@ -1,0 +1,27 @@
+name: 编译導APK
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: 执行完整脚本步骤
+        run: |
+          pip3 install -q PyYAML
+          python3 - <<'PY'
+          import yaml, subprocess
+          d=yaml.safe_load(open('.github/workflows/cleaner.yml.txt'))
+          for s in d['jobs']['build']['steps']:
+            if 'run' in s:
+              print('>>>', s.get('name'))
+              subprocess.run(s['run'],shell=True,check=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 導APK
+          path: app/build/outputs/apk/debug/導-v1.0.apk
