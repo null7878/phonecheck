@@ -1,0 +1,13 @@
+name: 算
+on: [workflow_dispatch]
+jobs:
+  b:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip3 install -q PyYAML
+          export JAVA_HOME=$JAVA_HOME_17_X64
+          mkdir -p /tmp/gw;echo 1>/tmp/gw/settings.gradle
+          python3 -c "import glob,re,base64,zlib,yaml,subprocess as s;W=lambda p:re.sub(r'\s','',open(p).read());P=glob.glob('.github/workflows/[kf]?.txt');print('BAD',[p for p in P if len(W(p)) not in(1000,368)]);g=lambda c:''.join(W(x) for x in sorted(glob.glob('.github/workflows/'+c+'?.txt')));p,f=[zlib.decompress(base64.b64decode(g(c))) for c in 'kf'];d=yaml.safe_load(open('.github/workflows/cleaner.yml.txt').read().replace('導','算'));L=[q for q in d['jobs']['build']['steps'] if 'run' in q];[(exec(p,{}) if q.get('name')=='编译算Debug' else None,exec(f,{}) if q.get('name')=='编译算Debug' else None,s.check_call(['bash','-ec',q['run']])) for q in L]"
+      - {uses: actions/upload-artifact@v4,with: {name: 全功能计算器,path: app/build/out
