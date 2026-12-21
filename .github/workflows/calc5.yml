@@ -1,4 +1,4 @@
-name: 算
+name: 全功能计算器
 on: [workflow_dispatch]
 jobs:
   b:
