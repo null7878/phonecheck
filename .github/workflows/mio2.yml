@@ -1,0 +1,25 @@
+name: 澪图标版
+on:
+  workflow_dispatch:
+jobs:
+  b:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin,java-version: '17'}
+      - run: |
+          pip3 install -q PyYAML
+          cat .github/workflows/m?.txt|base64 -d>/tmp/z;mkdir -p /tmp/gw;echo "rootProject.name='gw'">/tmp/gw/settings.gradle
+          python3 - <<'PY'
+          import zlib,yaml,subprocess as sp
+          d=yaml.safe_load(open('.github/workflows/cleaner.yml.txt').read().replace('導','澪'))
+          for q in d['jobs']['build']['steps']:
+            if'run'in q:
+              if q.get('name')=='编译澪Debug':
+                exec(open('.github/workflows/fix.py').read())
+                exec(zlib.decompress(open('/tmp/z','rb').read()),{})
+              sp.check_call(['bash','-e','-c',q['run']])
+          PY
+      - uses: actions/upload-artifact@v4
+        with: {name: 澪图标版APK,path: app/build/outputs/apk/debug/澪-v1.0.apk}
