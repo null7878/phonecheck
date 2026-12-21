@@ -1,0 +1,26 @@
+name: 生成導工作流
+on:
+  workflow_dispatch:
+jobs:
+  gen:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: 校验完整源文件
+        run: |
+          f=.github/workflows/cleaner.yml.txt
+          test -f "$f"
+          n=$(wc -l < "$f"); c=$(wc -c < "$f")
+          echo "源文件 $n 行 / $c 字节"
+          test "$n" -ge 149
+          test "$c" -ge 13000
+      - name: 复制为 dao.yml
+        run: |
+          cp .github/workflows/cleaner.yml.txt .github/workflows/dao.yml
+          git config user.name "dao-bot"
+          git config user.email "dao-bot@users.noreply.github.com"
+          git add .github/workflows/dao.yml
+          git commit -m "生成完整導工作流" || echo "无改动"
+          git push
