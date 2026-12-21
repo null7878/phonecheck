@@ -20,4 +20,6 @@ XA=lambda:A('app/src/main/java/**/*.java',recursive=True)
 W3=lambda x:pathlib.Path(x).write_text(F3(pathlib.Path(x).read_text()))
 XR=lambda:A('app/src/main/**/*.xml',recursive=True)
 L1=lambda t:t.replace('android:label="算"','android:label="全功能计算器"')
-L
+N='全功能计算器'
+L2=lambda t:L1(t).replace('>算<','>'+N+'<')
+
