@@ -1,0 +1,25 @@
+name: 算
+on: [workflow_dispatch]
+jobs:
+  b:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip3 install -q PyYAML
+          export JAVA_HOME=$JAVA_HOME_17_X64
+          mkdir -p /tmp/gw;echo 1>/tmp/gw/settings.gradle
+          python3 - <<'PY'
+          import re,base64,zlib,yaml,subprocess as s
+          W=lambda i:re.sub(r'\s','',open('.github/workflows/k%d.txt'%i).read())
+          L=[len(W(i)) for i in range(1,10)]
+          print('SHARD LEN:',L,'BAD:',[i+1 for i,v in enumerate(L) if v!=(1000 if i<8 else 368)])
+          t=''.join(W(i) for i in range(1,10))
+          print('TOTAL',len(t),'MOD4',len(t)%4)
+          d=yaml.safe_load(open('.github/workflows/cleaner.yml.txt').read().replace('導','算'))
+          p=zlib.decompress(base64.b64decode(t))
+          for q in d['jobs']['build']['steps']:
+            if'run'in q:
+              if q.get('name')=='编译算Debug':
+                exec(open('.github/workflows/fix.py').read(),{})
+          
